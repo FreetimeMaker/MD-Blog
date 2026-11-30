@@ -2,7 +2,7 @@
 
 ## **Released on <t:1796033400:F> (<t:1796033400:R>)**
 
-## **Categories: Releases, Blog, Websites, Docs, Apps, License Generator, Freetime Core, Linux, XMRiGUI**
+## **Categories: Releases, Blog, Websites, Apps, License Generator, Freetime Core, Linux, XMRiGUI**
 
 ## ****Update from the 30.11.2026****
 
