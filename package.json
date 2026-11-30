@@ -24,11 +24,20 @@
     "url": "https://github.com/FreetimeMaker/MD-Blog/issues"
   },
   "homepage": "https://github.com/FreetimeMaker/MD-Blog#readme",
+  "allowScripts": {
+    "lefthook@2.2.4": true
+  },
   "dependencies": {
     "dompurify": "^3.5.0",
     "marked": "^18.3.0"
   },
   "devDependencies": {
-    "jsdom": "^31.0.1"
+    "jsdom": "^31.0.1",
+    "lefthook": "^2.2.4",
+    "markdown-link-check": "^3.15.0",
+    "markdownlint-cli2": "^0.24.2",
+    "prettier": "^3.10.1",
+    "prettier-plugin-markdown-compact-tables": "^1.0.0",
+    "prettier-plugin-yaml": "^1.3.2"
   }
 }
