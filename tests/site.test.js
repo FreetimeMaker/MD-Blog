@@ -246,6 +246,16 @@ test('list uses safe metadata, encoded slugs and comma/ampersand title', async (
         'https://blog.free-time.me/'
     )
 })
+test('filter title lists Android, Apps and F-Droid alphabetically', async () => {
+    for (const category of ['Android,F-Droid,Apps', 'F-Droid,Apps,Android']) {
+        const { document } = await render(
+            `https://blog.free-time.me/blog/?category=${category}`,
+            { '/blog/posts': { posts: [] }, '/blog/categories': categories }
+        )
+        assert.equal(document.title, 'My Blogs: Android, Apps & F-Droid')
+        assert.equal(document.querySelector('h1').textContent, document.title)
+    }
+})
 test('legacy and canonical post links render sanitized Markdown with timestamps', async () => {
     for (const path of [
         '/api/blog/test',
