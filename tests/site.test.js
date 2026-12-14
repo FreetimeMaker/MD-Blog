@@ -1,9 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile, readdir } from 'node:fs/promises'
-import { loadPostSlugs, postPath } from '../scripts/post-pages.js'
 import {
     createPostRoutes,
+    postPath,
     postPath as sharedPostPath,
     slugify,
 } from '../public/scripts/post-routes.js'
@@ -22,7 +22,8 @@ async function render(url, responses) {
     const request = async (url, options) => {
         assert.equal(options.credentials, 'omit')
         calls.push(url)
-        const value = responses[url.startsWith('/') ? url : url.split('/v2')[1]]
+        assert.equal(url, '/data/local-posts.json')
+        const value = responses[url]
         return {
             ok: !!value && !value.status,
             status: value?.status || 200,
@@ -113,63 +114,7 @@ const posts = {
         },
     ],
 }
-const categories = { categories: ['A', 'B', 'C', '<script>evil</script>'] }
-test('build slug discovery validates API failures, shape and portable paths', async () => {
-    const mock = (data) => async (url, options) => {
-        assert.equal(url, 'https://api.free-time.me/v2/blog/posts')
-        assert.equal(options.credentials, 'omit')
-        assert.ok(options.signal)
-        return { ok: true, json: async () => data }
-    }
-    assert.deepEqual(
-        await loadPostSlugs(
-            mock({
-                posts: [
-                    { slug: 'xmrigui', title: 'XMRiGUI Update V2.0.0' },
-                    { slug: 'hello world', title: 'Hello' },
-                ],
-            })
-        ),
-        ['xmrigui', 'hello world']
-    )
-    assert.deepEqual(await loadPostSlugs(mock({ posts: [] })), [])
-    for (const data of [
-        {},
-        { posts: null },
-        { posts: [null] },
-        ...['', '..', '.', '../escape', 'a/b', 'a\\b', 'x\n', 'x.'].map(
-            (slug) => ({
-                posts: [{ slug }],
-            })
-        ),
-        { posts: [{ slug: 'a' }, { slug: 'A' }] },
-    ]) {
-        await assert.rejects(
-            loadPostSlugs(mock(data)),
-            /Cannot generate blog post paths/
-        )
-    }
-    await assert.rejects(
-        loadPostSlugs(async () => ({ ok: false, status: 503 })),
-        /HTTP 503/
-    )
-    await assert.rejects(
-        loadPostSlugs(async () => {
-            throw new Error('timeout')
-        }),
-        /timeout/
-    )
-    await assert.rejects(
-        loadPostSlugs(async () => ({
-            ok: true,
-            json: async () => {
-                throw new Error('Invalid JSON')
-            },
-        })),
-        /Invalid JSON/
-    )
-})
-test('API failure falls back to local Markdown for filtered lists and post routes', async () => {
+test('Local Markdown loads for filtered lists and post routes', async () => {
     const local = {
         posts: [
             {
@@ -229,7 +174,7 @@ test('local Markdown discovery includes nested files and category metadata', asy
 test('list uses safe metadata, encoded slugs and comma/ampersand title', async () => {
     const { document: d } = await render(
         'https://blog.free-time.me/blog/?category=C,A,B',
-        { '/blog/posts': posts, '/blog/categories': categories }
+        { '/data/local-posts.json': posts }
     )
     assert.equal(d.title, 'My Blogs: A, B & C')
     assert.equal(d.querySelector('li a').textContent, posts.posts[0].title)
@@ -250,7 +195,7 @@ test('filter title lists Android, Apps and F-Droid alphabetically', async () => 
     for (const category of ['Android,F-Droid,Apps', 'F-Droid,Apps,Android']) {
         const { document } = await render(
             `https://blog.free-time.me/blog/?category=${category}`,
-            { '/blog/posts': { posts: [] }, '/blog/categories': categories }
+            { '/data/local-posts.json': { posts: [] } }
         )
         assert.equal(document.title, 'My Blogs: Android, Apps & F-Droid')
         assert.equal(document.querySelector('h1').textContent, document.title)
@@ -266,18 +211,23 @@ test('legacy and canonical post links render sanitized Markdown with timestamps'
         const { document: d } = await render(
             `https://blog.free-time.me${path}`,
             {
-                '/blog/posts/test': {
-                    title: '<b>Title</b>',
-                    categories: ['<img src=x>'],
-                    markdown:
-                        '# Heading\nCategories: hidden\n**bold** <t:1788258000:R>\n<script>alert(1)</script><img src=x onerror="evil()">\n[bad](javascript:alert)\n',
+                '/data/local-posts.json': {
+                    posts: [
+                        {
+                            slug: 'test',
+                            title: '<b>Title</b>',
+                            categories: ['<img src=x>'],
+                            markdown:
+                                '# Heading\nCategories: hidden\n**bold** <t:1788258000:R>\n<script>alert(1)</script><img src=x onerror="evil()">\n[bad](javascript:alert)\n',
+                        },
+                    ],
                 },
             }
         )
         assert.equal(d.title, '<b>Title</b>')
         assert.equal(
             d.querySelector('link[rel="canonical"]').href,
-            'https://blog.free-time.me/blog/test/'
+            'https://blog.free-time.me/blog/b-title-b/'
         )
         assert.equal(
             d.querySelector('.navigate-btn').href,
@@ -294,40 +244,17 @@ test('legacy and canonical post links render sanitized Markdown with timestamps'
         )
     }
 })
-test('a post published after the build renders via the fallback with a clean canonical', async () => {
-    const { document: d, calls } = await render(
-        'https://blog.free-time.me/blog/not-built-yet/',
-        {
-            '/blog/posts/not-built-yet': {
-                title: 'Fresh post',
-                markdown: '**New content**',
-                categories: [],
-            },
-        }
-    )
-    assert.equal(d.title, 'Fresh post')
-    assert.equal(
-        d.querySelector('#blog-content strong').textContent,
-        'New content'
-    )
-    assert.equal(
-        d.querySelector('link[rel="canonical"]').href,
-        'https://blog.free-time.me/blog/not-built-yet/'
-    )
-    assert.equal(calls.length, 3)
-    assert.ok(calls.includes('/data/local-posts.json'))
-})
-test('empty filters, unavailable API, missing post and unknown routes', async () => {
+test('empty filters, unavailable local data, missing post and unknown routes', async () => {
     const empty = await render(
         'https://blog.free-time.me/blog?category=missing',
-        { '/blog/posts': posts, '/blog/categories': categories }
+        { '/data/local-posts.json': posts }
     )
     assert.match(
         empty.document.querySelector('#blog-content').textContent,
         /No posts found/
     )
     const missing = await render('https://blog.free-time.me/api/blog/missing', {
-        '/blog/posts/missing': { status: 404 },
+        '/data/local-posts.json': { posts: [] },
     })
     assert.equal(missing.document.title, 'Post not found')
     const unavailable = await render('https://blog.free-time.me/blog', {})
@@ -450,7 +377,7 @@ test('title routes normalize versions and reject ambiguous or unsafe paths', () 
         assert.throws(() => createPostRoutes(entries))
 })
 
-test('title URL resolves API slug and legacy URLs replace address and canonical', async () => {
+test('title URL resolves filename slug and legacy URLs replace address and canonical', async () => {
     const title = 'XMRiGUI Update V2.0.0'
     for (const path of [
         '/blog/xmrigui-update-v2-0-0/',
@@ -461,11 +388,15 @@ test('title URL resolves API slug and legacy URLs replace address and canonical'
         const { document: d, calls } = await render(
             `https://blog.free-time.me${path}`,
             {
-                '/blog/posts': { posts: [{ slug: 'xmrigui', title }] },
-                '/blog/posts/xmrigui': {
-                    title,
-                    markdown: 'Update',
-                    categories: [],
+                '/data/local-posts.json': {
+                    posts: [
+                        {
+                            slug: 'xmrigui',
+                            title,
+                            markdown: 'Update',
+                            categories: [],
+                        },
+                    ],
                 },
             }
         )
@@ -476,8 +407,6 @@ test('title URL resolves API slug and legacy URLs replace address and canonical'
             d.querySelector('link[rel=canonical]').href,
             'https://blog.free-time.me/blog/xmrigui-update-v2-0-0/'
         )
-        assert.ok(
-            calls.includes('https://api.free-time.me/v2/blog/posts/xmrigui')
-        )
+        assert.deepEqual(calls, ['/data/local-posts.json'])
     }
 })

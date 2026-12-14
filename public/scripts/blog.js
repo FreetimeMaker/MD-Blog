@@ -4,7 +4,6 @@ import { updateDiscordTimestamps } from './theme.js'
 
 import { createPostRoutes, postPath } from './post-routes.js'
 
-const API = 'https://api.free-time.me/v2'
 const content = document.querySelector('#blog-content')
 const heading = document.querySelector('h1 strong')
 const back = document.querySelector('.navigate-btn')
@@ -35,72 +34,14 @@ const tagOrder = new Intl.Collator('en', {
     numeric: true,
 })
 const sortedTags = (value) => strings(value).sort(tagOrder.compare)
-let localPosts
-async function localRequest(path) {
-    if (!localPosts) {
-        localPosts = (async () => {
-            const response = await fetch('/data/local-posts.json', {
-                credentials: 'omit',
-                cache: 'no-store',
-                signal: AbortSignal.timeout(20000),
-            })
-            if (!response.ok)
-                throw new Error(`Local blogs returned ${response.status}`)
-            const data = await response.json()
-            createPostRoutes(data.posts)
-            return data.posts
-        })()
-    }
-    const posts = await localPosts
-    if (path === '/blog/posts') return { posts }
-    if (path === '/blog/categories') {
-        return {
-            categories: [
-                ...new Set(posts.flatMap((post) => strings(post.categories))),
-            ].sort(),
-        }
-    }
-    const slug = decodeURIComponent(path.slice('/blog/posts/'.length))
-    const post = posts.find((post) => post.slug === slug)
-    if (!post) {
-        const error = new Error('Local post not found')
-        error.status = 404
-        throw error
-    }
-    return post
-}
-async function request(path) {
-    try {
-        const response = await fetch(`${API}${path}`, {
-            credentials: 'omit',
-            signal: AbortSignal.timeout(20000),
-        })
-        if (!response.ok) {
-            const error = new Error(`Blog API returned ${response.status}`)
-            error.status = response.status
-            throw error
-        }
-        const data = await response.json()
-        if (path === '/blog/posts') createPostRoutes(data.posts)
-        else if (path === '/blog/categories') {
-            if (!Array.isArray(data.categories))
-                throw new Error('Invalid categories response')
-        } else if (typeof data.markdown !== 'string')
-            throw new Error('Invalid post response')
-        return data
-    } catch (error) {
-        console.error(
-            '[blog] API request failed; trying local Markdown:',
-            error
-        )
-        try {
-            return await localRequest(path)
-        } catch (localError) {
-            // Preserve a genuine API 404 if no local copy exists either.
-            if (error.status === 404) throw error
-            throw localError
-        }
-    }
+async function loadPosts() {
+    const response = await fetch('/data/local-posts.json', {
+        credentials: 'omit',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(20000),
+    })
+    if (!response.ok) throw new Error('Local blog data unavailable')
+    return createPostRoutes((await response.json()).posts)
 }
 function categoryLinks(categories) {
     const box = element('div', undefined, 'categories-container')
@@ -138,15 +79,13 @@ async function list() {
             ? `${titleTags.slice(0, -1).join(', ')} & ${titleTags.at(-1)}`
             : titleTags[0]
     setTitle(filters.length ? `My Blogs: ${names}` : 'My Blogs')
-    const [data, categoryData] = await Promise.all([
-        request('/blog/posts'),
-        request('/blog/categories'),
-    ])
-    if (!Array.isArray(data.posts) || !Array.isArray(categoryData.categories))
-        throw new Error('Invalid API response')
+    const posts = await loadPosts()
+    const allTags = [
+        ...new Set(posts.flatMap((post) => strings(post.categories))),
+    ]
     const cloud = element('div', undefined, 'categories-container')
     cloud.append(element('strong', 'Filter by:'))
-    for (const category of sortedTags(categoryData.categories)) {
+    for (const category of sortedTags(allTags)) {
         const active = filters.some(
             (f) => f.toLowerCase() === category.toLowerCase()
         )
@@ -163,7 +102,6 @@ async function list() {
     }
     if (filters.length) cloud.append(link('Clear All', '/blog/'))
     const ul = element('ul')
-    const posts = createPostRoutes(data.posts)
     posts.sort((a, b) => {
         const left = publicationTime(a)
         const right = publicationTime(b)
@@ -209,23 +147,15 @@ async function list() {
     )
 }
 async function post(slug, isApiSlug = false) {
-    let route
-    let discovery
-    try {
-        discovery = await request('/blog/posts')
-    } catch (error) {
-        // Old API-slug links can still load if discovery is temporarily unavailable.
-        console.error('[blog routes]', error)
-    }
-    if (discovery) {
-        const routes = createPostRoutes(discovery.posts)
-        route = routes.find((p) =>
-            isApiSlug ? p.slug === slug : p.route === slug || p.slug === slug
-        )
-    }
-    if (route) slug = route.slug
     back.href = 'https://blog.free-time.me/blog'
-    const data = await request(`/blog/posts/${encodeURIComponent(slug)}`)
+    const data = (await loadPosts()).find(
+        (post) => post.slug === slug || (!isApiSlug && post.route === slug)
+    )
+    if (!data) {
+        const error = new Error('Local post not found')
+        error.status = 404
+        throw error
+    }
     setTitle(typeof data.title === 'string' && data.title ? data.title : slug)
     if (typeof data.markdown !== 'string')
         throw new Error('Invalid post response')
@@ -247,9 +177,9 @@ async function post(slug, isApiSlug = false) {
         canonical.rel = 'canonical'
         document.head.append(canonical)
     }
-    const path = postPath(route ? route.route : slug)
+    const path = postPath(data.route)
     canonical.href = `https://blog.free-time.me${path}`
-    if (route) {
+    {
         const url = new URL(location.href)
         url.pathname = path
         url.searchParams.delete('post')

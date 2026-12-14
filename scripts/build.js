@@ -1,9 +1,8 @@
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { marked } from 'marked'
-import { loadPostRoutes, postPath } from './post-pages.js'
 import { loadLocalPosts } from './local-posts.js'
-import { createPostRoutes } from '../public/scripts/post-routes.js'
+import { createPostRoutes, postPath } from '../public/scripts/post-routes.js'
 
 export function timestamps(markdown) {
     return markdown.replace(
@@ -24,22 +23,10 @@ const escape = (text) =>
                 "'": '&#39;',
             })[c]
     )
-// Fetch and validate before replacing the previous artifact; never deploy a partial slug list.
 const localPosts = await loadLocalPosts()
-const localRoutes = createPostRoutes(localPosts)
-let routes
-try {
-    routes = await loadPostRoutes()
-} catch (error) {
-    console.warn(
-        '[build] API unavailable; using local blog posts:',
-        error.message
-    )
-    routes = localRoutes
-}
-// Include offline-only paths even when the API is available at build time.
+const routes = createPostRoutes(localPosts)
 const pageRoutes = new Map()
-for (const post of [...localRoutes, ...routes]) {
+for (const post of routes) {
     for (const slug of new Set([post.route, post.slug]))
         pageRoutes.set(slug, post)
 }
@@ -82,7 +69,7 @@ const shell = template
     .replaceAll('{{title}}', 'My Blogs')
     .replace(
         '{{content}}',
-        '<div id="blog-content" aria-live="polite"><p>Loading…</p></div><noscript>JavaScript is required to load blog posts from the API.</noscript>'
+        '<div id="blog-content" aria-live="polite"><p>Loading…</p></div><noscript>JavaScript is required to load blog posts.</noscript>'
     )
     .replace(
         '</body>',
@@ -101,7 +88,7 @@ for (const [slug, post] of pageRoutes) {
     )
 }
 console.log(
-    `Generated ${routes.length} canonical blog post paths plus legacy aliases from the API.`
+    `Generated ${routes.length} canonical blog post paths plus legacy aliases from local Markdown.`
 )
 await writeFile('dist/404.html', shell)
 await writeFile('dist/CNAME', 'blog.free-time.me\n')
